@@ -51,6 +51,8 @@ export interface DoubanItem {
   cover: string;
   rating?: string;
   isTv?: boolean;
+  /** 卡片副注（如全球票房金额），无则不显示 */
+  note?: string;
 }
 
 export interface SourceSearchOutcome {
@@ -112,6 +114,12 @@ export type SearchStreamEvent =
 
 export interface DoubanResponse {
   items: DoubanItem[];
+}
+
+/** 首页榜单（/api/charts）响应：label 为行副标题（如经典老片的年代） */
+export interface ChartResponse {
+  items: DoubanItem[];
+  label?: string;
 }
 
 export interface BangumiCalendarDay {

@@ -3,63 +3,52 @@
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/client-api';
 import { useAppStore } from '@/lib/store';
-import { cn } from '@/lib/utils';
 import type { DoubanItem } from '@/lib/types';
 import { DoubanCard } from './video-card';
 import { SmartImage } from './smart-image';
 import { Icon } from './icon';
 
 /**
- * 首页方案 B「Netflix 式横排」：今日焦点大横幅 + 多行横向滚动榜单。
- * 数据全部走现有接口（豆瓣推荐 + 豆瓣周榜），不新增后端。
- * IMDb 周榜暂无公开免费接口：用豆瓣「欧美」热门近似，行标题下标注数据来源。
+ * 首页「口碑经典向」横排榜单（与 MoonTVPlus 的周榜/月榜/北美票房/Netflix Top 10 刻意差异化）：
+ * 豆瓣口碑新片（豆瓣）+ 高分冷门 / 经典老片（按周轮换年代）/ 全球票房 / 纪录片精选（TMDB）。
+ * 保留横排骨架与今日焦点横幅；某行无数据时整行隐藏。
  */
 export function HomeRows({ onPick }: { onPick: (title: string) => void }) {
   const doubanEnabled = useAppStore((s) => s.doubanEnabled);
   const imageProxyMode = useAppStore((s) => s.imageProxyMode);
   const customImageProxy = useAppStore((s) => s.customImageProxy);
 
-  const weekly = useQuery({
-    queryKey: ['hot-list', 'douban_movie_weekly'],
-    queryFn: ({ signal }) => api.hotList('douban_movie_weekly', signal),
-  });
-  const imdb = useQuery({
-    queryKey: ['douban', 'movie', '欧美'],
-    queryFn: ({ signal }) => api.douban('movie', '欧美', 0, 20, signal),
-  });
   const koubei = useQuery({
-    queryKey: ['douban', 'movie', '豆瓣高分'],
-    queryFn: ({ signal }) => api.douban('movie', '豆瓣高分', 0, 20, signal),
+    queryKey: ['charts', 'koubei'],
+    queryFn: ({ signal }) => api.charts('koubei', signal),
   });
-  const newest = useQuery({
-    queryKey: ['douban', 'movie', '最新'],
-    queryFn: ({ signal }) => api.douban('movie', '最新', 0, 20, signal),
+  const hidden = useQuery({
+    queryKey: ['charts', 'hidden'],
+    queryFn: ({ signal }) => api.charts('hidden', signal),
   });
   const classic = useQuery({
-    queryKey: ['douban', 'movie', '经典'],
-    queryFn: ({ signal }) => api.douban('movie', '经典', 0, 20, signal),
+    queryKey: ['charts', 'classic'],
+    queryFn: ({ signal }) => api.charts('classic', signal),
   });
-  const tvHot = useQuery({
-    queryKey: ['douban', 'tv', '热门'],
-    queryFn: ({ signal }) => api.douban('tv', '热门', 0, 20, signal),
+  const boxoffice = useQuery({
+    queryKey: ['charts', 'boxoffice'],
+    queryFn: ({ signal }) => api.charts('boxoffice', signal),
   });
-  const showHot = useQuery({
-    queryKey: ['douban', 'tv', '综艺'],
-    queryFn: ({ signal }) => api.douban('tv', '综艺', 0, 20, signal),
+  const docs = useQuery({
+    queryKey: ['charts', 'docs'],
+    queryFn: ({ signal }) => api.charts('docs', signal),
   });
 
   if (!doubanEnabled) return null;
 
-  const weeklyItems = weekly.data?.items ?? [];
-  const hero = weeklyItems[0] ?? imdb.data?.items[0] ?? koubei.data?.items[0] ?? null;
-  const anyError =
-    weekly.isError || imdb.isError || koubei.isError || newest.isError || classic.isError || tvHot.isError || showHot.isError;
-  const anyLoading =
-    weekly.isLoading || imdb.isLoading || koubei.isLoading || newest.isLoading || classic.isLoading || tvHot.isLoading || showHot.isLoading;
+  const koubeiItems = koubei.data?.items ?? [];
+  const hero = koubeiItems[0] ?? hidden.data?.items[0] ?? classic.data?.items[0] ?? null;
+  const anyError = koubei.isError || hidden.isError || classic.isError || boxoffice.isError || docs.isError;
+  const anyLoading = koubei.isLoading || hidden.isLoading || classic.isLoading || boxoffice.isLoading || docs.isLoading;
 
   return (
     <div className="space-y-7">
-      {/* 今日焦点：本周电影周榜第 1 名 */}
+      {/* 今日焦点：豆瓣口碑新片榜首 */}
       {hero && (
         <section aria-label="今日焦点" className="relative overflow-hidden rounded-2xl border border-line">
           <div
@@ -82,7 +71,7 @@ export function HomeRows({ onPick }: { onPick: (title: string) => void }) {
             </div>
             <div className="min-w-0">
               <span className="inline-block text-xs font-medium text-accent bg-accent/10 rounded-full px-2.5 py-0.5 mb-2">
-                今日焦点 · 本周电影周榜第 1 名
+                今日焦点 · 豆瓣口碑新片
               </span>
               <h2 className="text-xl sm:text-3xl font-bold text-content leading-tight truncate">{hero.title}</h2>
               {hero.rating && (
@@ -105,72 +94,40 @@ export function HomeRows({ onPick }: { onPick: (title: string) => void }) {
       )}
       {anyLoading && !hero && <RowsSkeleton />}
 
-      {/* 今日热门 Top 10：大数字名次 */}
-      <Row title="今日热门 Top 10" subtitle="豆瓣电影周榜">
-        {weeklyItems.slice(0, 10).map((item, i) => (
-          <div key={item.id} className="flex items-end shrink-0">
-            <span
-              aria-hidden
-              className="text-[64px] sm:text-[80px] leading-[0.8] font-black text-transparent select-none -mr-3 sm:-mr-4 mb-1"
-              style={{ WebkitTextStroke: '2px rgba(148,163,184,0.55)' }}
-            >
-              {i + 1}
-            </span>
-            <div className="w-[110px] sm:w-[130px]">
-              <DoubanCard item={item} onClick={() => onPick(item.title)} />
-            </div>
-          </div>
-        ))}
-      </Row>
-
-      <Row title="IMDb 周榜" subtitle="海外热门 · 豆瓣数据（IMDb 暂无公开免费接口）">
-        {(imdb.data?.items ?? []).map((item) => (
-          <div key={item.id} className="w-[110px] sm:w-[130px] shrink-0">
-            <DoubanCard item={item} onClick={() => onPick(item.title)} />
-          </div>
-        ))}
-      </Row>
-
-      <Row title="豆瓣一周口碑" subtitle="豆瓣高分">
-        {(koubei.data?.items ?? []).map((item) => (
-          <div key={item.id} className="w-[110px] sm:w-[130px] shrink-0">
-            <DoubanCard item={item} onClick={() => onPick(item.title)} />
-          </div>
-        ))}
-      </Row>
-
-      <Row title="最新上映">
-        {(newest.data?.items ?? []).map((item) => (
-          <div key={item.id} className="w-[110px] sm:w-[130px] shrink-0">
-            <DoubanCard item={item} onClick={() => onPick(item.title)} />
-          </div>
-        ))}
-      </Row>
-
-      <Row title="高分经典">
-        {(classic.data?.items ?? []).map((item) => (
-          <div key={item.id} className="w-[110px] sm:w-[130px] shrink-0">
-            <DoubanCard item={item} onClick={() => onPick(item.title)} />
-          </div>
-        ))}
-      </Row>
-
-      <Row title="热门剧集">
-        {(tvHot.data?.items ?? []).map((item) => (
-          <div key={item.id} className="w-[110px] sm:w-[130px] shrink-0">
-            <DoubanCard item={item} onClick={() => onPick(item.title)} />
-          </div>
-        ))}
-      </Row>
-
-      <Row title="热门综艺">
-        {(showHot.data?.items ?? []).map((item) => (
-          <div key={item.id} className="w-[110px] sm:w-[130px] shrink-0">
-            <DoubanCard item={item} onClick={() => onPick(item.title)} />
-          </div>
-        ))}
-      </Row>
+      <ChartRow title="豆瓣口碑新片" subtitle="豆瓣近两年 8 分以上" items={koubeiItems} onPick={onPick} />
+      <ChartRow title="高分冷门" subtitle="分高但看的人少 · TMDB" items={hidden.data?.items ?? []} onPick={onPick} />
+      <ChartRow
+        title="经典老片"
+        subtitle={classic.data?.label ?? '影史高分 · TMDB'}
+        items={classic.data?.items ?? []}
+        onPick={onPick}
+      />
+      <ChartRow title="全球票房" subtitle="影史总票房 · TMDB" items={boxoffice.data?.items ?? []} onPick={onPick} />
+      <ChartRow title="纪录片精选" subtitle="TMDB 高分纪录片" items={docs.data?.items ?? []} onPick={onPick} />
     </div>
+  );
+}
+
+function ChartRow({
+  title,
+  subtitle,
+  items,
+  onPick,
+}: {
+  title: string;
+  subtitle?: string;
+  items: DoubanItem[];
+  onPick: (title: string) => void;
+}) {
+  if (items.length === 0) return null;
+  return (
+    <Row title={title} subtitle={subtitle}>
+      {items.map((item) => (
+        <div key={item.id} className="w-[110px] sm:w-[130px] shrink-0">
+          <DoubanCard item={item} onClick={() => onPick(item.title)} />
+        </div>
+      ))}
+    </Row>
   );
 }
 

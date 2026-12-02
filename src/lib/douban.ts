@@ -86,3 +86,84 @@ export async function fetchDoubanRecommend(
   setCache(cacheKey, items, CACHE_TTL);
   return items;
 }
+
+const DOUBAN_NEW_API = 'https://movie.douban.com/j/new_search_subjects';
+
+/** 豆瓣口碑新片：近两年豆瓣 8 分以上新片，按评分排。主接口失败时降级到「豆瓣高分」标签按评分排。 */
+export async function fetchDoubanKoubeiNew(): Promise<DoubanItem[]> {
+  const cacheKey = 'douban:koubei-new';
+  const cached = getCache<DoubanItem[]>(cacheKey);
+  if (cached) return cached;
+
+  const year = new Date().getFullYear();
+  const byId = new Map<string, DoubanRawSubject>();
+
+  const collect = (subjects: DoubanRawSubject[] | undefined) => {
+    for (const s of subjects ?? []) {
+      if (s.id && s.title && s.cover && parseFloat(s.rate) >= 8) byId.set(s.id, s);
+    }
+  };
+
+  const tryFetch = async (target: string): Promise<DoubanRawSubject[] | undefined> => {
+    try {
+      const res = await fetchUpstream(target, {
+        timeoutMs: 8000,
+        headers: { 'User-Agent': UA, Referer: 'https://movie.douban.com/', Accept: 'application/json' },
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { subjects?: DoubanRawSubject[]; data?: DoubanRawSubject[] };
+        return data.subjects ?? data.data;
+      }
+    } catch {
+      // 忽略，走降级
+    }
+    for (const proxy of fallbackProxies()) {
+      try {
+        const res = await fetchUpstream(proxy + encodeURIComponent(target), {
+          timeoutMs: 8000,
+          headers: { Accept: 'application/json' },
+        });
+        if (res.ok) {
+          const data = (await res.json()) as { subjects?: DoubanRawSubject[]; data?: DoubanRawSubject[] };
+          const subjects = data.subjects ?? data.data;
+          if (subjects) return subjects;
+        }
+      } catch {
+        // 继续尝试下一个
+      }
+    }
+    return undefined;
+  };
+
+  for (const start of [0, 20]) {
+    collect(
+      await tryFetch(
+        `${DOUBAN_NEW_API}?sort=R&range=8,10&tags=${encodeURIComponent('电影')}&start=${start}&year_range=${year - 1},${year}`
+      )
+    );
+  }
+
+  if (byId.size === 0) {
+    collect(
+      await tryFetch(
+        `${DOUBAN_API}?type=movie&tag=${encodeURIComponent('豆瓣高分')}&sort=rank&page_limit=40&page_start=0`
+      )
+    );
+  }
+
+  if (byId.size === 0) throw new Error('豆瓣口碑新片获取失败');
+
+  const items: DoubanItem[] = [...byId.values()]
+    .sort((a, b) => parseFloat(b.rate) - parseFloat(a.rate))
+    .slice(0, 20)
+    .map((s) => ({
+      id: s.id,
+      title: s.title,
+      cover: s.cover,
+      rating: s.rate && s.rate !== '0' ? s.rate : undefined,
+      isTv: false,
+    }));
+
+  setCache(cacheKey, items, CACHE_TTL);
+  return items;
+}
