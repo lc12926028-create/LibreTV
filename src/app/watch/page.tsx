@@ -35,6 +35,7 @@ import {
   db,
 } from '@/lib/db';
 import { cn } from '@/lib/utils';
+import { loadSkipConfig, saveSkipConfig, type SkipConfig } from '@/lib/skip-config';
 
 /**
  * 播放页（唯一入口，替代旧版 watch.html → player.html 跳转链）。
@@ -160,6 +161,8 @@ function WatchContent() {
   // 播放中与暂停时的进度落盘逻辑一致，共用同一回调
   const handleProgress = useCallback(
     (position: number, duration: number) => {
+      positionRef.current = position;
+      durationRef.current = duration;
       if (vodId) {
         saveProgress(sourceKey, vodId, currentIndex, position, duration).catch(() => {});
         updateHistoryProgress(sourceKey, vodId || currentUrl, position, duration).catch(() => {});
@@ -167,6 +170,25 @@ function WatchContent() {
     },
     [sourceKey, vodId, currentIndex, currentUrl]
   );
+
+  // 跳过片头片尾：按剧加载配置；当前进度供设置面板「设为当前进度」取用
+  const positionRef = useRef(0);
+  const durationRef = useRef(0);
+  const [skipConfig, setSkipConfig] = useState<SkipConfig | null>(null);
+  const [skipPanelOpen, setSkipPanelOpen] = useState(false);
+  useEffect(() => {
+    setSkipConfig(loadSkipConfig(sourceKey, vodId));
+    setSkipPanelOpen(false);
+  }, [sourceKey, vodId]);
+
+  const handleSkipOutro = useCallback(() => {
+    if (currentIndex < episodes.length - 1) {
+      if (vodId) clearProgress(sourceKey, vodId, currentIndex).catch(() => {});
+      goEpisode(currentIndex + 1);
+      return true;
+    }
+    return false;
+  }, [currentIndex, episodes.length, goEpisode, sourceKey, vodId]);
 
   // 自动连播的 800ms 延迟切集要在卸载时取消，避免离开页面后跳转
   const autoNextTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -289,6 +311,8 @@ function WatchContent() {
                   onTimeUpdate={handleProgress}
                   onPause={handleProgress}
                   onEnded={handleEnded}
+                  skipConfig={skipConfig}
+                  onSkipOutro={handleSkipOutro}
                   onQuality={(height) => {
                     // 播放实测是最权威的画质来源，回写后搜索列表里该「源 + 影片」直接显示
                     if (!sourceKey || !vodId) return;
@@ -326,6 +350,13 @@ function WatchContent() {
               >
                 下一集
               </button>
+              <button
+                className={cn('btn-ghost btn-sm', skipConfig?.enable && 'text-accent')}
+                onClick={() => setSkipPanelOpen((v) => !v)}
+                aria-expanded={skipPanelOpen}
+              >
+                跳过设置{skipConfig?.enable ? `（片头${skipConfig.intro}s·片尾${skipConfig.outro}s）` : ''}
+              </button>
               <label className="flex items-center gap-1.5 text-xs text-muted ml-auto cursor-pointer">
                 <input
                   type="checkbox"
@@ -336,6 +367,20 @@ function WatchContent() {
                 自动连播
               </label>
             </div>
+
+            {skipPanelOpen && (
+              <SkipSettingsPanel
+                initial={skipConfig}
+                getPosition={() => positionRef.current}
+                getRemaining={() => Math.max(0, Math.floor(durationRef.current - positionRef.current))}
+                onSave={(cfg) => {
+                  saveSkipConfig(sourceKey, vodId, cfg);
+                  setSkipConfig(cfg && (cfg.enable || cfg.intro || cfg.outro) ? cfg : null);
+                  setSkipPanelOpen(false);
+                }}
+                onClose={() => setSkipPanelOpen(false)}
+              />
+            )}
           </div>
 
           {/* 剧集侧栏 */}
@@ -394,6 +439,98 @@ function WatchContent() {
           onClose={() => setSwitchOpen(false)}
         />
       )}
+    </div>
+  );
+}
+
+/** 跳过片头片尾设置面板：按剧保存，起播自动跳片头、进片尾区间自动切下一集 */
+function SkipSettingsPanel({
+  initial,
+  getPosition,
+  getRemaining,
+  onSave,
+  onClose,
+}: {
+  initial: SkipConfig | null;
+  getPosition: () => number;
+  getRemaining: () => number;
+  onSave: (cfg: SkipConfig | null) => void;
+  onClose: () => void;
+}) {
+  const [enable, setEnable] = useState(initial?.enable ?? true);
+  const [intro, setIntro] = useState(String(initial?.intro ?? 0));
+  const [outro, setOutro] = useState(String(initial?.outro ?? 0));
+
+  const parseSeconds = (v: string) => Math.max(0, Math.floor(Number(v) || 0));
+
+  return (
+    <div className="mt-3 bg-surface-raised border border-line rounded-lg p-3.5">
+      <div className="flex items-center justify-between gap-2 mb-3">
+        <h2 className="text-sm font-semibold text-content">跳过片头片尾</h2>
+        <label className="flex items-center gap-1.5 text-xs text-muted cursor-pointer">
+          <input
+            type="checkbox"
+            className="h-3.5 w-3.5 accent-[#2563eb]"
+            checked={enable}
+            onChange={(e) => setEnable(e.target.checked)}
+          />
+          启用
+        </label>
+      </div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div>
+          <label className="text-xs text-muted" htmlFor="skip-intro">片头时长（秒）</label>
+          <div className="flex gap-1.5 mt-1">
+            <input
+              id="skip-intro"
+              type="number"
+              min={0}
+              inputMode="numeric"
+              className="flex-1 min-w-0 bg-chip border border-line rounded-md px-2.5 py-1.5 text-sm text-content focus:outline-none focus:border-accent"
+              value={intro}
+              onChange={(e) => setIntro(e.target.value)}
+            />
+            <button type="button" className="btn-ghost btn-sm shrink-0" onClick={() => setIntro(String(Math.floor(getPosition())))}>
+              设为当前进度
+            </button>
+          </div>
+        </div>
+        <div>
+          <label className="text-xs text-muted" htmlFor="skip-outro">片尾时长（秒）</label>
+          <div className="flex gap-1.5 mt-1">
+            <input
+              id="skip-outro"
+              type="number"
+              min={0}
+              inputMode="numeric"
+              className="flex-1 min-w-0 bg-chip border border-line rounded-md px-2.5 py-1.5 text-sm text-content focus:outline-none focus:border-accent"
+              value={outro}
+              onChange={(e) => setOutro(e.target.value)}
+            />
+            <button type="button" className="btn-ghost btn-sm shrink-0" onClick={() => setOutro(String(getRemaining()))}>
+              设为剩余时长
+            </button>
+          </div>
+        </div>
+      </div>
+      <p className="text-[11px] text-faint mt-2.5 leading-relaxed">
+        设置按这部剧保存：每集起播自动跳过片头，播到片尾区间自动切下一集（最后一集直接结束）。
+      </p>
+      <div className="flex items-center gap-2 mt-3">
+        <button
+          type="button"
+          className="btn-primary btn-sm"
+          onClick={() => onSave({ enable, intro: parseSeconds(intro), outro: parseSeconds(outro) })}
+        >
+          保存
+        </button>
+        <button type="button" className="btn-ghost btn-sm" onClick={() => onSave(null)}>
+          清除设置
+        </button>
+        <button type="button" className="btn-ghost btn-sm ml-auto" onClick={onClose}>
+          关闭
+        </button>
+      </div>
     </div>
   );
 }

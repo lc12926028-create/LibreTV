@@ -84,6 +84,7 @@ export function Header({ showSearch = false }: { showSearch?: boolean }) {
                   <SearchHistoryDropdown
                     id="header-search-history"
                     matches={searchHistory.matches}
+                    suggestions={searchHistory.suggestions}
                     activeIndex={searchHistory.activeIndex}
                     onPick={pickHistory}
                     onRemove={searchHistory.remove}

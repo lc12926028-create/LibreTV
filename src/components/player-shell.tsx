@@ -12,6 +12,7 @@ import {
 } from '@/lib/video-prefetcher';
 import { loadCacheSettings } from '@/lib/video-cache';
 import { formatTime } from '@/lib/utils';
+import { introSkipTarget, shouldSkipOutro, type SkipConfig } from '@/lib/skip-config';
 
 /**
  * 播放器外壳：ArtPlayer + hls.js（旧版 player.js 的 React 化）。
@@ -46,6 +47,13 @@ interface PlayerShellProps {
   onQuality?: (height: number) => void;
   /** 恢复策略判源不可用（重试耗尽/格式硬失败）时回调：父级弹出换源面板 */
   onRequestSwitchSource?: (reason: string) => void;
+  /** 跳过片头片尾配置（按剧）；起播在片头内自动跳过，片头区间内另有手动按钮 */
+  skipConfig?: SkipConfig | null;
+  /**
+   * 进入片尾区间时回调：返回 true 表示父级已处理（切下一集），
+   * 返回 false/未提供时播放器直接跳到片尾触发自然结束。
+   */
+  onSkipOutro?: () => boolean;
 }
 
 export function PlayerShell({
@@ -62,6 +70,8 @@ export function PlayerShell({
   onPause,
   onQuality,
   onRequestSwitchSource,
+  skipConfig,
+  onSkipOutro,
 }: PlayerShellProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -77,10 +87,12 @@ export function PlayerShell({
   const propsRef = useRef({
     url, title, adFilter, autoplayNext, episodeKey, nextUrl, nextEpisodeKey,
     getRestorePosition, onTimeUpdate, onEnded, onPause, onQuality, onRequestSwitchSource,
+    skipConfig, onSkipOutro,
   });
   propsRef.current = {
     url, title, adFilter, autoplayNext, episodeKey, nextUrl, nextEpisodeKey,
     getRestorePosition, onTimeUpdate, onEnded, onPause, onQuality, onRequestSwitchSource,
+    skipConfig, onSkipOutro,
   };
 
   /** 上报实测画质：多次上报取大值由调用方决定，这里只管把拿到的高度传出去 */
@@ -107,6 +119,11 @@ export function PlayerShell({
   const recoveryRef = useRef<PlaybackRecovery | null>(null);
   // 自然播完标记，卸载时不回写进度（避免覆盖「已看完」记录）
   const endedRef = useRef(false);
+  // 跳过片头片尾：每集只自动跳一次片头、只触发一次片尾跳过
+  const introHandledRef = useRef(false);
+  const outroFiredRef = useRef(false);
+  const [showSkipIntro, setShowSkipIntro] = useState(false);
+  const showSkipIntroRef = useRef(false);
 
   const showHint = (text: string) => {
     setHint(text);
@@ -193,6 +210,15 @@ export function PlayerShell({
           if (artRef.current) artRef.current.currentTime = saved;
           prefetchAnchor = saved;
           showHint(`已从 ${formatTime(saved)} 继续播放`);
+        }
+        // 跳过片头：恢复位置（或起播位置）仍在片头区间内时自动跳过；已过片头则不回拉
+        const startPosition = saved > 10 ? saved : video.currentTime;
+        const skipTarget = introSkipTarget(startPosition, propsRef.current.skipConfig ?? null);
+        if (skipTarget !== null && Number.isFinite(currentDuration) && skipTarget < currentDuration - 2) {
+          if (artRef.current) artRef.current.currentTime = skipTarget;
+          prefetchAnchor = skipTarget;
+          introHandledRef.current = true;
+          showHint('已跳过片头');
         }
         restoredRef.current = true;
         restoreCleanupRef.current?.();
@@ -292,6 +318,10 @@ export function PlayerShell({
     playbackStartedRef.current = false;
     videoErrorRetryUsedRef.current = false;
     restoredRef.current = false;
+    introHandledRef.current = false;
+    outroFiredRef.current = false;
+    showSkipIntroRef.current = false;
+    setShowSkipIntro(false);
     lastPrefetchEnsureRef.current = 0;
     recoveryRef.current = new PlaybackRecovery();
     // 换集时清掉上一集的预取窗口，避免带宽被旧集占用
@@ -316,6 +346,8 @@ export function PlayerShell({
     playbackStartedRef.current = false;
     videoErrorRetryUsedRef.current = false;
     restoredRef.current = false;
+    introHandledRef.current = false;
+    outroFiredRef.current = false;
     recoveryRef.current = new PlaybackRecovery();
     endedRef.current = false;
 
@@ -398,6 +430,22 @@ export function PlayerShell({
     });
     art.on('video:timeupdate', () => {
       const now = Date.now();
+      // 跳过片头按钮：未自动跳过且仍在片头区间时露出（自动跳过失败/用户拖回片头时兜底）
+      const cfg = propsRef.current.skipConfig ?? null;
+      const inIntro =
+        !!cfg?.enable && cfg.intro > 0 && !introHandledRef.current && art.currentTime < cfg.intro;
+      if (inIntro !== showSkipIntroRef.current) {
+        showSkipIntroRef.current = inIntro;
+        setShowSkipIntro(inIntro);
+      }
+      // 跳过片尾：进入片尾区间只触发一次
+      if (!outroFiredRef.current && shouldSkipOutro(art.currentTime, art.duration, cfg)) {
+        outroFiredRef.current = true;
+        const handled = propsRef.current.onSkipOutro?.() ?? false;
+        if (!handled && art.duration > 0) {
+          art.currentTime = Math.max(0, art.duration - 0.3);
+        }
+      }
       if (now - lastSave > 5000) {
         lastSave = now;
         propsRef.current.onTimeUpdate?.(art.currentTime, art.duration);
@@ -616,6 +664,24 @@ export function PlayerShell({
         <div className="absolute bottom-16 right-3 text-[10px] text-muted bg-black/50 px-2 py-0.5 rounded pointer-events-none">
           自动连播已开启
         </div>
+      )}
+      {showSkipIntro && !error && (
+        <button
+          type="button"
+          className="absolute bottom-24 right-3 bg-black/70 hover:bg-black/85 text-white text-sm px-3.5 py-1.5 rounded-full border border-white/25 transition-colors"
+          onClick={() => {
+            const cfg = propsRef.current.skipConfig;
+            const art = artRef.current;
+            if (!cfg || !art) return;
+            introHandledRef.current = true;
+            showSkipIntroRef.current = false;
+            setShowSkipIntro(false);
+            art.currentTime = cfg.intro;
+            showHint('已跳过片头');
+          }}
+        >
+          跳过片头
+        </button>
       )}
     </div>
   );

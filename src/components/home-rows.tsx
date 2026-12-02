@@ -1,8 +1,13 @@
 'use client';
 
+import { useState } from 'react';
+import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
+import { useLiveQuery } from 'dexie-react-hooks';
 import { api } from '@/lib/client-api';
-import { useAppStore } from '@/lib/store';
+import { db, upsertHistory, type HistoryEntry } from '@/lib/db';
+import { resolveSource, useAppStore } from '@/lib/store';
+import { buildWatchUrl } from '@/lib/utils';
 import type { DoubanItem } from '@/lib/types';
 import { DoubanCard } from './video-card';
 import { SmartImage } from './smart-image';
@@ -94,6 +99,8 @@ export function HomeRows({ onPick }: { onPick: (title: string) => void }) {
       )}
       {anyLoading && !hero && <RowsSkeleton />}
 
+      <ContinueWatchingRow />
+
       <ChartRow title="豆瓣口碑新片" subtitle="豆瓣近两年 8 分以上" items={koubeiItems} onPick={onPick} />
       <ChartRow title="高分冷门" subtitle="分高但看的人少 · TMDB" items={hidden.data?.items ?? []} onPick={onPick} />
       <ChartRow
@@ -105,6 +112,97 @@ export function HomeRows({ onPick }: { onPick: (title: string) => void }) {
       <ChartRow title="全球票房" subtitle="影史总票房 · TMDB" items={boxoffice.data?.items ?? []} onPick={onPick} />
       <ChartRow title="纪录片精选" subtitle="TMDB 高分纪录片" items={docs.data?.items ?? []} onPick={onPick} />
     </div>
+  );
+}
+
+/**
+ * 继续观看行：读本地观看历史（与「我的」页同一数据源，含跨设备同步合并后的记录），
+ * 只展示未看完的（本集未播完或还有下一集），带进度条，点选直达续播。
+ */
+function ContinueWatchingRow() {
+  const history = useLiveQuery(
+    () => db.history.orderBy('timestamp').reverse().limit(24).toArray(),
+    []
+  );
+  const items = (history ?? [])
+    .filter((h) => {
+      const unfinishedEpisode = h.duration > 0 && h.playbackPosition < h.duration * 0.95;
+      const hasNext = h.totalEpisodes > 0 && h.episodeIndex < h.totalEpisodes - 1;
+      return unfinishedEpisode || hasNext;
+    })
+    .slice(0, 12);
+  if (items.length === 0) return null;
+  return (
+    <Row title="继续观看" subtitle="接着上次的进度">
+      {items.map((item) => (
+        <div key={item.id} className="w-[110px] sm:w-[130px] shrink-0">
+          <ContinueCard item={item} />
+        </div>
+      ))}
+    </Row>
+  );
+}
+
+function ContinueCard({ item }: { item: HistoryEntry }) {
+  const imageProxyMode = useAppStore((s) => s.imageProxyMode);
+  const customImageProxy = useAppStore((s) => s.customImageProxy);
+  const customAPIs = useAppStore((s) => s.customAPIs);
+  const envSources = useAppStore((s) => s.envSources);
+  const [imgFailed, setImgFailed] = useState(false);
+  const source = resolveSource({ customAPIs, envSources }, item.sourceKey);
+
+  const hasPercent = item.playbackPosition > 10 && item.duration > 0 && item.playbackPosition < item.duration * 0.95;
+  const percent = hasPercent ? Math.round((item.playbackPosition / item.duration) * 100) : 0;
+  const episodeLabel =
+    item.totalEpisodes > 1 ? `第 ${item.episodeIndex + 1} 集` : '';
+  const subLabel = [episodeLabel, hasPercent ? `已看 ${percent}%` : ''].filter(Boolean).join(' · ');
+
+  const href = buildWatchUrl({
+    sourceKey: item.sourceKey,
+    vodId: item.vodId,
+    index: item.episodeIndex,
+    title: item.title,
+    sourceUrl: source?.url,
+    detail: source?.detail,
+  });
+
+  return (
+    <Link
+      href={href}
+      onClick={() => {
+        // 点击即同步时间戳，置顶最近观看（与历史面板一致）
+        upsertHistory({ ...item, timestamp: Date.now() }).catch(() => {});
+      }}
+      className="card block hover:scale-[1.03] hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+    >
+      <div className="relative aspect-[2/3] bg-chip">
+        {item.pic && !imgFailed ? (
+          <SmartImage
+            url={item.pic}
+            mode={imageProxyMode}
+            customProxy={customImageProxy}
+            alt={item.title}
+            className="w-full h-full object-cover"
+            onExhausted={() => setImgFailed(true)}
+          />
+        ) : (
+          <div className="w-full h-full flex items-center justify-center bg-chip">
+            <Icon name="play" className="w-8 h-8 text-faint" />
+          </div>
+        )}
+        {hasPercent && (
+          <div className="absolute bottom-0 left-0 right-0 h-1 bg-black/50">
+            <div className="h-full bg-accent" style={{ width: `${percent}%` }} />
+          </div>
+        )}
+      </div>
+      <div className="p-2">
+        <div className="text-xs font-medium text-content truncate" title={item.title}>
+          {item.title}
+        </div>
+        {subLabel && <div className="text-[11px] text-faint truncate mt-0.5">{subLabel}</div>}
+      </div>
+    </Link>
   );
 }
 

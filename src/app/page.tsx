@@ -273,6 +273,7 @@ function HomeContent() {
               <SearchHistoryDropdown
                 id="home-search-history"
                 matches={searchHistory.matches}
+                suggestions={searchHistory.suggestions}
                 activeIndex={searchHistory.activeIndex}
                 onPick={pickHistory}
                 onRemove={searchHistory.remove}

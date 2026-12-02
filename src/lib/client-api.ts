@@ -187,6 +187,12 @@ export const api = {
     return request<ChartResponse>(`/api/charts?${sp.toString()}`, { signal });
   },
 
+  /** 搜索联想：TMDB 片名建议 */
+  suggest: (q: string, signal?: AbortSignal) => {
+    const sp = new URLSearchParams({ q });
+    return request<{ suggestions: string[] }>(`/api/suggest?${sp.toString()}`, { signal });
+  },
+
   /** 换源：按标题跨源搜索并取详情，附带接口耗时（测速）；支持 signal 以便关闭弹窗时中止在途请求 */
   detailSpeed: async (id: string, source: SourceConfig, signal?: AbortSignal) => {
     const start = performance.now();
