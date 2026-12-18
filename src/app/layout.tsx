@@ -33,6 +33,20 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="zh-CN" suppressHydrationWarning>
       <head>
+        {/* 开屏加载提示样式放最前，首字节即可绘制（与 MoonTVPlus 同步，文案略变） */}
+        <style
+          dangerouslySetInnerHTML={{
+            __html:
+              '#ltv-splash{position:fixed;inset:0;z-index:9999;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;background:#f6f7f9;color:#1a1a1a;font-family:system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;transition:opacity .45s ease}' +
+              'html.dark #ltv-splash{background:#0b101a;color:#e6f2ff}' +
+              '#ltv-splash .ltv-emoji{font-size:44px;line-height:1}' +
+              '#ltv-splash .ltv-text{font-size:15px;opacity:.85;min-height:22px;text-align:center;padding:0 24px}' +
+              '#ltv-splash .ltv-bar{width:min(240px,60vw);height:6px;border-radius:999px;background:rgba(127,140,160,.25);overflow:hidden}' +
+              '#ltv-splash .ltv-fill{height:100%;width:0%;border-radius:999px;background:linear-gradient(90deg,#2563eb,#00b8e6,#33d6ff);transition:width .3s ease}' +
+              '#ltv-splash .ltv-pct{font-size:12px;opacity:.6}' +
+              '#ltv-splash.ltv-done{opacity:0;pointer-events:none}',
+          }}
+        />
         {/* 首屏前同步主题，避免亮暗闪烁 */}
         <script
           dangerouslySetInnerHTML={{
@@ -42,6 +56,34 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         />
       </head>
       <body>
+        {/* 开屏加载提示：进度爬到 90% 等真实加载，load 后冲 100% 淡出，兜底 6 秒隐藏 */}
+        <div id="ltv-splash" aria-hidden="true" suppressHydrationWarning>
+          <div className="ltv-emoji">🍿</div>
+          <div className="ltv-text" id="ltv-splash-text" suppressHydrationWarning>
+            正在把片源叫醒，稍等一下…
+          </div>
+          <div className="ltv-bar">
+            <div className="ltv-fill" id="ltv-splash-fill" suppressHydrationWarning />
+          </div>
+          <div className="ltv-pct" id="ltv-splash-pct" suppressHydrationWarning>
+            0%
+          </div>
+        </div>
+        <script
+          dangerouslySetInnerHTML={{
+            __html:
+              "(function(){var s=document.getElementById('ltv-splash');if(!s)return;" +
+              "var t=document.getElementById('ltv-splash-text'),f=document.getElementById('ltv-splash-fill'),p=document.getElementById('ltv-splash-pct');" +
+              "var lines=['正在把片源叫醒，稍等一下…','海报们正在排队上墙…','爆米花还没爆好，马上就好…','正在给放映机上油…','片源们开个短会，马上散会…'];" +
+              "var i=0,pct=0,done=false;" +
+              "var rt=setInterval(function(){i=(i+1)%lines.length;if(t)t.textContent=lines[i];},1600);" +
+              "var pt=setInterval(function(){if(pct<90){pct+=Math.max(1,Math.round((90-pct)*0.12));if(f)f.style.width=pct+'%';if(p)p.textContent=pct+'%';}},180);" +
+              "function finish(){if(done)return;done=true;clearInterval(rt);clearInterval(pt);if(f)f.style.width='100%';if(p)p.textContent='100%';" +
+              "setTimeout(function(){s.classList.add('ltv-done');setTimeout(function(){if(s.parentNode)s.parentNode.removeChild(s);},500);},220);}" +
+              "if(document.readyState==='complete'){finish();}else{window.addEventListener('load',finish);}" +
+              "setTimeout(finish,6000);})()",
+          }}
+        />
         <Providers>{children}</Providers>
       </body>
     </html>
